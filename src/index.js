@@ -9,19 +9,12 @@ function json(data, status = 200) {
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
   });
 }
-function clean(value) { return String(value ?? "").replace(/\\s+/g, " ").trim(); }
-function splitLines(value) { return String(value || "").split(/[,\\n]/).map(x => x.trim()).filter(Boolean); }
-function hashText(value) {
-  // Stable non-cryptographic URL key; collisions are additionally constrained by the full URL in practice.
-  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
-  for (let i = 0; i < value.length; i++) {
-    const ch = value.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+function clean(value) { return String(value ?? "").replace(/\s+/g, " ").trim(); }
+function splitLines(value) { return String(value || "").split(/[,\n]/).map(x => x.trim()).filter(Boolean); }
+async function hashText(value) {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 function topicView(t) {
   return { id: t.id, name: t.name, query: t.query, languages: t.languages, domains: t.domains, exclusions: t.exclusions, priority: t.priority, active: !!t.active };
@@ -51,22 +44,22 @@ async function getTopics(env, activeOnly = false) {
 }
 function terms(text) {
   const stop = new Set(["about","after","before","from","with","that","this","into","over","under","для","при","как","или","это","что","the","and","for","are","was","were","на","по","из","все","новый","новая","новые","search","find","news","recent","information"]);
-  return [...new Set((String(text).toLowerCase().match(/[\\p{L}\\p{N}-]{3,}/gu) || []).filter(w => !stop.has(w)))];
+  return [...new Set((String(text).toLowerCase().match(/[\p{L}\p{N}-]{3,}/gu) || []).filter(w => !stop.has(w)))];
 }
 function matchesTopic(topic, result) {
   const title = clean(result.title);
   const content = clean(result.content);
-  const hay = (title + " " + content + " " + result.url).toLowerCase();
+  const url = String(result.url || "");
+  const hay = (title + " " + content + " " + url).toLowerCase();
   const words = terms(topic.query);
   if (!words.length) return null;
   const matched = words.filter(w => hay.includes(w));
   const ratio = matched.length / words.length;
   const providerScore = Number(result.score || 0);
   if (!matched.length || (words.length >= 4 && ratio < 0.15)) return null;
-  const url = String(result.url || "");
   let host = "";
   try { host = new URL(url).hostname.toLowerCase(); } catch { return null; }
-  const include = splitLines(topic.domains).map(x => x.toLowerCase().replace(/^https?:\\/\\//, ""));
+  const include = splitLines(topic.domains).map(x => x.toLowerCase().replace(/^https?:\/\//, ""));
   if (include.length && !include.some(d => host === d || host.endsWith("." + d))) return null;
   const excludes = splitLines(topic.exclusions).map(x => x.toLowerCase());
   if (excludes.some(x => (hay + " " + url.toLowerCase()).includes(x))) return null;
@@ -120,15 +113,17 @@ async function doSearch(env) {
   });
   if (!response.ok) throw new Error("Tavily search failed: HTTP " + response.status);
   const data = await response.json();
-  await env.DB.prepare("INSERT INTO monthly_usage (month_key, search_calls) VALUES (?, 1) ON CONFLICT(month_key) DO UPDATE SET search_calls = search_calls + 1").bind(month).run();
+  const credits = Number(data.usage?.credits ?? 1);
+  if (credits < 1 || credits > 5) throw new Error("Unexpected Tavily credit usage: " + credits);
+  await env.DB.prepare("INSERT INTO monthly_usage (month_key, search_calls) VALUES (?, ?) ON CONFLICT(month_key) DO UPDATE SET search_calls = search_calls + excluded.search_calls").bind(month, credits).run();
 
   let added = 0;
   for (const result of (data.results || [])) {
     for (const topic of topics) {
       const match = matchesTopic(topic, result);
       if (!match) continue;
-      const url = String(result.url || "").split("#")[0].replace(/\\/$/, "");
-      const digest = hashText(url);
+      const url = String(result.url || "").split("#")[0].replace(/\/$/, "");
+      const digest = await hashText(url);
       const title = clean(result.title) || "Untitled publication";
       const summary = match.summary;
       const inserted = await env.DB.prepare(
@@ -140,7 +135,7 @@ async function doSearch(env) {
       }
     }
   }
-  return { added, topics: topics.length, results: (data.results || []).length, credits: data.usage?.credits ?? 1 };
+  return { added, topics: topics.length, results: (data.results || []).length, credits };
 }
 async function handleApi(request, env) {
   const url = new URL(request.url);
@@ -162,7 +157,7 @@ async function handleApi(request, env) {
     const row = await env.DB.prepare("SELECT * FROM topics WHERE id=?").bind(result.meta.last_row_id).first();
     return json(topicView(row), 201);
   }
-  const topicMatch = path.match(/^\\/api\\/topics\\/(\\d+)$/);
+  const topicMatch = path.match(/^\/api\/topics\/(\d+)$/);
   if (topicMatch && request.method === "PUT") {
     const id = Number(topicMatch[1]), body = await parseBody(request);
     if (!validTopic(body)) return json({ error: "Invalid topic data" }, 400);
