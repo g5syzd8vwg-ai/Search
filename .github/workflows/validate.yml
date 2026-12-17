@@ -1,0 +1,25 @@
+name: Validate IIM
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Check Worker syntax
+        run: node --check src/index.js
+      - name: Check PWA JavaScript
+        run: |
+          node --check public/static/app.js
+          node --check public/sw.js
