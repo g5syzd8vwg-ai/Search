@@ -73,7 +73,7 @@ async function sendPush(env, payload) {
   const publicKey = env.VAPID_PUBLIC_KEY;
   const privateKey = env.VAPID_PRIVATE_KEY;
   if (!publicKey || !privateKey) return 0;
-  const rows = await env.DB.prepare("SELECT endpoint, subscription_json FROM push_subscriptions").all();
+  const rows = await env.DB.prepare("SELECT endpoint, subscription_json FROM push_subscriptions LIMIT 3").all();
   let sent = 0;
   for (const row of rows.results || []) {
     try {
