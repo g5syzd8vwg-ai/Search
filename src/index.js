@@ -108,7 +108,7 @@ async function doSearch(env) {
   const usage = await env.DB.prepare("SELECT search_calls FROM monthly_usage WHERE month_key = ?").bind(month).first();
   if ((usage?.search_calls || 0) >= MONTHLY_SEARCH_CAP) return { added: 0, skipped: "monthly_free_quota_guard" };
 
-  const queryParts = batch.map(t => "(" + clean(t.query).slice(0, 60) + ")");
+  const queryParts = batch.map(t => "(" + clean(t.query).slice(0, 45) + ")");
   const languages = [...new Set(batch.flatMap(t => splitLines(t.languages)))].slice(0, 4);
   const query = "Find recent public web pages about: " + queryParts.join(" OR ") +
     (languages.length ? ". Languages: " + languages.join(", ") : "");
