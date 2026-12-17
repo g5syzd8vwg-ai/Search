@@ -19,22 +19,25 @@ Cloudflare Workers Free currently includes 100,000 requests/day. D1 Free current
 1. Create a free Cloudflare account.
 2. In Cloudflare Dashboard, create a D1 database named iim-db.
 3. Copy the database UUID and replace REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID in wrangler.jsonc.
-4. Connect this GitHub repository to Cloudflare Workers Builds, or deploy with Wrangler from a local terminal.
-5. Configure these Worker secrets:
+4. Replace the database UUID in wrangler.jsonc with the ID of the D1 database you created.
+5. Run schema.sql in the D1 database Query editor once to create the tables.
+6. Connect this GitHub repository to Cloudflare Workers Builds, or deploy with Wrangler from a local terminal.
+7. Configure these Worker secrets:
    - IIM_ACCESS_TOKEN — a long random access password used to sign in to the PWA.
    - TAVILY_API_KEY — Tavily free API key.
    - VAPID_PUBLIC_KEY — public Web Push key (optional until Push is configured).
    - VAPID_PRIVATE_KEY — private Web Push key (optional until Push is configured).
    - VAPID_SUBJECT — contact URI, e.g. mailto:you@example.com.
-6. Deploy. The deployment script applies schema.sql to the remote D1 database and then deploys the Worker.
-7. Open the generated workers.dev URL and sign in with IIM_ACCESS_TOKEN.
+8. Deploy the Worker. The hourly Cron Trigger is declared in wrangler.jsonc.
+9. Open the generated workers.dev URL and sign in with IIM_ACCESS_TOKEN.
 
 ### Cloudflare Workers Builds settings
 
 - Repository: g5syzd8vwg-ai/Search
 - Production branch: main
-- Build command: npm install && npm run deploy
-- Deploy command: leave blank if the dashboard requires a separate build/deploy field, or use npm run deploy as the deploy command according to the selected Workers Builds flow.
+- Build command: npm install
+- Deploy command: npm run deploy
+- Preview command: leave the default or disable preview deployment until the D1 binding is available.
 
 If the build environment does not inherit Worker secrets automatically, add the D1 binding and secrets in the Worker settings before the first production deployment.
 
@@ -46,6 +49,7 @@ Install Node.js 20+, then run:
     npx wrangler login
     npx wrangler d1 create iim-db
     # Copy the returned database_id into wrangler.jsonc
+    npm run db:remote
     npx wrangler secret put IIM_ACCESS_TOKEN
     npx wrangler secret put TAVILY_API_KEY
     npx wrangler secret put VAPID_PUBLIC_KEY
