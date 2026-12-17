@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler d1 execute iim-db --remote --file=./schema.sql && wrangler deploy",
+    "deploy": "wrangler deploy",
     "db:local": "wrangler d1 execute iim-db --local --file=./schema.sql",
     "db:remote": "wrangler d1 execute iim-db --remote --file=./schema.sql"
   },
