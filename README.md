@@ -20,15 +20,14 @@ Cloudflare Workers Free currently includes 100,000 requests/day. D1 Free current
 2. In Cloudflare Dashboard, create a D1 database named iim-db.
 3. Copy the database UUID and replace REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID in wrangler.jsonc.
 4. Run schema.sql in the D1 database Query editor once to create the tables.
-6. Connect this GitHub repository to Cloudflare Workers Builds, or deploy with Wrangler from a local terminal.
-7. Configure these Worker secrets:
+5. Connect this GitHub repository to Cloudflare Workers Builds, or deploy with Wrangler from a local terminal.
+7. After the first deployment, open the Worker settings and add these runtime secrets:
    - IIM_ACCESS_TOKEN — a long random access password used to sign in to the PWA.
    - TAVILY_API_KEY — Tavily free API key.
    - VAPID_PUBLIC_KEY — public Web Push key (optional until Push is configured).
    - VAPID_PRIVATE_KEY — private Web Push key (optional until Push is configured).
    - VAPID_SUBJECT — contact URI, e.g. mailto:you@example.com.
-8. Deploy the Worker. The hourly Cron Trigger is declared in wrangler.jsonc.
-9. Open the generated workers.dev URL and sign in with IIM_ACCESS_TOKEN.
+8. Open the generated workers.dev URL and sign in with IIM_ACCESS_TOKEN.
 
 ### Cloudflare Workers Builds settings
 
@@ -36,9 +35,9 @@ Cloudflare Workers Free currently includes 100,000 requests/day. D1 Free current
 - Production branch: main
 - Build command: npm install
 - Deploy command: npm run deploy
-- Preview command: leave the default or disable preview deployment until the D1 binding is available.
+- Disable preview deployments initially; the production D1 binding is configured for the main Worker.
 
-If the build environment does not inherit Worker secrets automatically, add the D1 binding and secrets in the Worker settings before the first production deployment.
+Runtime secrets are configured on the deployed Worker under Settings → Variables and Secrets. If Workers Builds reports a D1 permission error, use the manual Wrangler deployment route or give the build API token D1 access.
 
 ### Manual Wrangler deployment
 
