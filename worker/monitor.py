@@ -1,17 +1,16 @@
 import os, re, json, hashlib, logging
-from datetime import datetime, timezone
 from urllib.parse import urlparse
-import requests, feedparser
+import requests
 from sqlalchemy.orm import Session
 from app.db import SessionLocal, Base, engine
 from app.models import Topic, Item, PushSubscription
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO")); log=logging.getLogger("iim")
 FIRECRAWL_URL="https://api.firecrawl.dev/v1/search"
-def clean(s): return re.sub(r"\\s+"," ",str(s or "")).strip()
+def clean(s): return re.sub(r"\s+"," ",str(s or "")).strip()
 _STOP = {"about","after","before","from","with","that","this","into","over","under","для","при","как","или","это","что","the","and","for","are","was","were","на","по","из","все","новый","новая","новые"}
 def analyze(title,description,topic):
-    text=f"Title: {title}\\nDescription: {description}\\nMonitoring topic: {topic}"
+    text=f"Title: {title}\nDescription: {description}\nMonitoring topic: {topic}"
     if os.getenv("OPENAI_API_KEY"):
         try:
             from openai import OpenAI
@@ -23,7 +22,7 @@ def analyze(title,description,topic):
             if data.get("severity") not in {"Critical","High","Medium","Low"}: data["severity"] = "Medium"
             return data
         except Exception as e: log.warning("AI analysis failed; using conservative keyword match: %s",e)
-    terms={w.lower() for w in re.findall(r"[\\wА-Яа-яЁё-]{3,}", topic) if w.lower() not in _STOP}
+    terms={w.lower() for w in re.findall(r"[\wА-Яа-яЁё-]{3,}", topic) if w.lower() not in _STOP}
     haystack=(clean(title)+" "+clean(description)).lower()
     hits={w for w in terms if w in haystack}
     if not terms or not hits: return None
