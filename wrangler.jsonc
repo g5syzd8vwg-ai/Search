@@ -12,7 +12,7 @@
     {
       "binding": "DB",
       "database_name": "iim-db",
-      "database_id": "REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID"
+      "database_id": "1044acbf-2dcb-4f58-ac6b-280be426f5ab"
     }
   ],
   "triggers": {
