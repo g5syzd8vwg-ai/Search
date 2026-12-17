@@ -1,70 +1,89 @@
-# Internet Intelligence Monitor (IIM)
+# Internet Intelligence Monitor (IIM) — Free Edition 0.2.0
 
-Self-hosted PWA for hourly monitoring of public web sources by user-defined topics.
+IIM is a self-hosted PWA for monitoring public web sources using user-defined topic profiles.
 
-## Included in v0.1.1
+## Zero-cost architecture
 
-- FastAPI application and responsive PWA interface.
-- Topic profiles with language, domain and exclusion filters.
-- Firecrawl Search integration.
-- Optional OpenAI relevance assessment and Russian summaries.
-- Conservative keyword fallback when OpenAI is not configured.
-- PostgreSQL support (SQLite for local development).
-- Browser Web Push subscriptions and notifications.
-- Hourly Render Cron worker.
-- JSON export of topics and collected findings.
-- URL deduplication scoped per monitoring topic.
+- Cloudflare Workers Free — API, hourly Cron Trigger and static asset delivery.
+- Cloudflare D1 Free — topics, findings, monthly usage counter and browser push subscriptions.
+- Tavily Search Free — public web search, with one combined request per hour.
+- Web Push — browser notifications using VAPID; no paid push provider.
+- AI API disabled — local keyword/relevance scoring is used. No OpenAI API calls are made.
 
-## Local run
+The worker makes one combined search request per hour for all active topic profiles (up to 20 profiles included in the combined query). This is designed to stay below the 1,000 monthly Tavily free credits on a normal month. A hard guard stops searches at 900 credits in the current calendar month to leave room for usage variance and manual testing. Tavily basic search is expected to cost one credit per call; confirm current account usage in the Tavily dashboard.
 
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-# Set APP_ACCESS_TOKEN and provider keys in .env
-uvicorn app.main:app --reload
-```
+Cloudflare Workers Free currently includes 100,000 requests/day. D1 Free currently includes 5 million rows read/day, 100,000 rows written/day and 5 GB total storage. These provider limits and free-plan terms can change. The app itself does not require a paid Render instance or paid PostgreSQL database.
 
-Open http://127.0.0.1:8000. Enter the value of APP_ACCESS_TOKEN as the access key.
+## Deploy to Cloudflare
 
-Run one monitoring cycle manually:
+1. Create a free Cloudflare account.
+2. In Cloudflare Dashboard, create a D1 database named iim-db.
+3. Copy the database UUID and replace REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID in wrangler.jsonc.
+4. Connect this GitHub repository to Cloudflare Workers Builds, or deploy with Wrangler from a local terminal.
+5. Configure these Worker secrets:
+   - IIM_ACCESS_TOKEN — a long random access password used to sign in to the PWA.
+   - TAVILY_API_KEY — Tavily free API key.
+   - VAPID_PUBLIC_KEY — public Web Push key (optional until Push is configured).
+   - VAPID_PRIVATE_KEY — private Web Push key (optional until Push is configured).
+   - VAPID_SUBJECT — contact URI, e.g. mailto:you@example.com.
+6. Deploy. The deployment script applies schema.sql to the remote D1 database and then deploys the Worker.
+7. Open the generated workers.dev URL and sign in with IIM_ACCESS_TOKEN.
 
-```bash
-python -m worker.monitor
-```
+### Cloudflare Workers Builds settings
 
-## Render deployment
+- Repository: g5syzd8vwg-ai/Search
+- Production branch: main
+- Build command: npm install && npm run deploy
+- Deploy command: leave blank if the dashboard requires a separate build/deploy field, or use npm run deploy as the deploy command according to the selected Workers Builds flow.
 
-The `render.yaml` Blueprint defines:
-- Web service: FastAPI + PWA.
-- Cron service: hourly scan at minute 0 of each hour.
+If the build environment does not inherit Worker secrets automatically, add the D1 binding and secrets in the Worker settings before the first production deployment.
 
-Create a Render PostgreSQL database and set the same `DATABASE_URL` on both services. Configure these environment variables:
+### Manual Wrangler deployment
 
-- `APP_ACCESS_TOKEN` — long random access token (web service).
-- `DATABASE_URL` — Render PostgreSQL connection string.
-- `FIRECRAWL_API_KEY` — required for web search.
-- `OPENAI_API_KEY` — optional; enables AI relevance analysis and summaries.
-- `OPENAI_MODEL` — defaults to `gpt-4.1-mini`.
-- `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` — required for Web Push.
+Install Node.js 20+, then run:
 
-Replace the example VAPID subject with a real contact address. The cron service does not need APP_ACCESS_TOKEN.
+    npm install
+    npx wrangler login
+    npx wrangler d1 create iim-db
+    # Copy the returned database_id into wrangler.jsonc
+    npx wrangler secret put IIM_ACCESS_TOKEN
+    npx wrangler secret put TAVILY_API_KEY
+    npx wrangler secret put VAPID_PUBLIC_KEY
+    npx wrangler secret put VAPID_PRIVATE_KEY
+    npx wrangler secret put VAPID_SUBJECT
+    npm run deploy
 
-## Important limitations
+You may skip the VAPID secrets at first; the dashboard and search work without browser push until those secrets are configured. Do not publish or commit private keys.
 
-- Search coverage is limited to public pages discoverable by Firecrawl; this is not literally the entire internet.
-- The scan runs hourly, so notifications are not real-time.
-- Push delivery requires browser permission, a valid subscription and configured VAPID keys.
-- OpenAI analysis is optional. Without it, conservative keyword matching is used and results may be less comprehensive.
-- The initial shared-token authentication is an MVP mechanism, not a multi-user identity system. Add individual accounts and secure session management before broad production use.
-- A fresh database is recommended for the initial deployment. Existing databases created with an earlier global URL uniqueness constraint require a schema migration before upgrading to per-topic deduplication.
-- RSS parsing is not implemented in this MVP, despite the dependency being present.
+## Usage controls
 
-## Health check
+- One search request per hour across all active topics; topics are combined into one provider query and results are assigned locally using keyword overlap, domain filters and exclusions.
+- Maximum 20 topic profiles are included in each combined search request.
+- Monthly Tavily credit counter is stored in D1. Search automatically stops at 900 credits per month.
+- Search is limited to the provider's recent-result window; the app deduplicates URLs per topic.
+- AI analysis is disabled in the free edition. Relevance score and priority are calculated locally; this is not an LLM assessment.
+- Push is sent as one summary notification per hourly scan when new results are found.
 
-`GET /api/health` returns service status and version. API routes other than health require the `X-IIM-Token` header.
+## API and health
 
-## Version
+- GET /api/health — public health endpoint.
+- Other API routes require the X-IIM-Token header.
+- GET /api/topics, POST /api/topics, PUT /api/topics/:id, DELETE /api/topics/:id.
+- GET /api/items, GET /api/export.
+- POST /api/push/subscribe, POST /api/push/test.
 
-0.1.1 — initial deployable MVP package.
+## Limitations and cost safeguards
+
+- “Free” means within the published free quotas of Cloudflare and Tavily. Providers may change their plans and limits; check the dashboards periodically.
+- No paid plan or pay-as-you-go setting is required. Do not enable paid add-ons or add a payment method unless you explicitly choose to.
+- When Tavily's monthly free allowance is reached, the worker pauses searching until the next monthly cycle. It does not intentionally purchase extra credits.
+- One combined query can dilute relevance when many topics are configured. It is a cost-control compromise; results are filtered locally after search.
+- Public-web search cannot cover the entire internet or pages hidden behind logins/paywalls.
+- Push requires HTTPS, browser permission and valid VAPID keys. Push delivery may be limited by the browser/push provider and Cloudflare Free CPU limits.
+- Local scoring is rule-based and can miss semantic matches or produce false positives. Review original sources before acting.
+- This is a single-user MVP protected by a shared access token, not a multi-user identity platform.
+
+## Version history
+
+- 0.2.0-free — Cloudflare Workers + D1 + Tavily, hourly combined search, free quota guard, local scoring, optional browser push.
+- 0.1.1 — original FastAPI/Render implementation retained in the repository history.
