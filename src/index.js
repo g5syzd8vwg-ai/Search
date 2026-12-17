@@ -97,15 +97,21 @@ async function sendPush(env, payload) {
 async function doSearch(env) {
   const topics = await getTopics(env, true);
   if (!topics.length) return { added: 0, skipped: "no_active_topics" };
+  if (topics.length > 20) return { added: 0, skipped: "free_mode_limit_20_active_topics" };
   if (!env.TAVILY_API_KEY) throw new Error("TAVILY_API_KEY is not configured");
+  const state = await env.DB.prepare("SELECT next_topic_offset FROM monitor_state WHERE id=1").first();
+  const start = (Number(state?.next_topic_offset || 0) % topics.length);
+  const batchSize = Math.min(5, topics.length);
+  const batch = Array.from({ length: batchSize }, (_, i) => topics[(start + i) % topics.length]);
+  const nextOffset = (start + batchSize) % topics.length;
   const month = new Date().toISOString().slice(0, 7);
   const usage = await env.DB.prepare("SELECT search_calls FROM monthly_usage WHERE month_key = ?").bind(month).first();
   if ((usage?.search_calls || 0) >= MONTHLY_SEARCH_CAP) return { added: 0, skipped: "monthly_free_quota_guard" };
 
-  const queryParts = topics.slice(0, 20).map(t => "(" + clean(t.query).slice(0, 180) + ")");
-  const languages = [...new Set(topics.flatMap(t => splitLines(t.languages)))].slice(0, 8);
-  const query = "Find recent public web pages matching any of these topics: " + queryParts.join(" OR ") +
-    (languages.length ? ". Relevant languages: " + languages.join(", ") : "");
+  const queryParts = batch.map(t => "(" + clean(t.query).slice(0, 60) + ")");
+  const languages = [...new Set(batch.flatMap(t => splitLines(t.languages)))].slice(0, 4);
+  const query = "Find recent public web pages about: " + queryParts.join(" OR ") +
+    (languages.length ? ". Languages: " + languages.join(", ") : "");
   const response = await fetch("https://api.tavily.com/search", {
     method: "POST",
     headers: { "Authorization": "Bearer " + env.TAVILY_API_KEY, "Content-Type": "application/json" },
@@ -136,6 +142,7 @@ async function doSearch(env) {
       }
     }
   }
+  await env.DB.prepare("UPDATE monitor_state SET next_topic_offset=? WHERE id=1").bind(nextOffset).run();
   if (notifications.length) {
     const first = notifications[0];
     await sendPush(env, {
@@ -144,14 +151,14 @@ async function doSearch(env) {
       url: first.url
     });
   }
-  return { added, topics: topics.length, results: (data.results || []).length, credits };
+  return { added, active_topics: topics.length, topics_scanned: batch.map(t => t.name), next_batch_offset: nextOffset, results: (data.results || []).length, credits };
 }
 async function handleApi(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
   if (path === "/api/health" && request.method === "GET") {
     const state = await env.DB.prepare("SELECT last_scan_at,last_status,last_message FROM monitor_state WHERE id=1").first();
-    return json({ status: "ok", service: "IIM", version: "0.2.0-free", last_scan_at: state?.last_scan_at || null, scan_status: state?.last_status || "not_started" });
+    return json({ status: "ok", service: "IIM", version: "0.2.1-free", last_scan_at: state?.last_scan_at || null, scan_status: state?.last_status || "not_started" });
   }
   const denied = requireAuth(request, env);
   if (denied) return denied;
@@ -160,6 +167,10 @@ async function handleApi(request, env) {
   if (path === "/api/topics" && request.method === "POST") {
     const body = await parseBody(request);
     if (!validTopic(body)) return json({ error: "Invalid topic data" }, 400);
+    if (body.active !== false) {
+      const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM topics WHERE active=1").first();
+      if ((count?.n || 0) >= 20) return json({ error: "Free edition supports up to 20 active topics" }, 400);
+    }
     const priority = PRIORITIES.has(body.priority) ? body.priority : "Medium";
     const result = await env.DB.prepare("INSERT INTO topics (name,query,languages,domains,exclusions,priority,active) VALUES (?,?,?,?,?,?,?)")
       .bind(body.name.trim(), body.query.trim(), body.languages || "en,ru", body.domains || "", body.exclusions || "", priority, body.active === false ? 0 : 1).run();
@@ -170,6 +181,10 @@ async function handleApi(request, env) {
   if (topicMatch && request.method === "PUT") {
     const id = Number(topicMatch[1]), body = await parseBody(request);
     if (!validTopic(body)) return json({ error: "Invalid topic data" }, 400);
+    if (body.active !== false) {
+      const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM topics WHERE active=1 AND id<>?").bind(id).first();
+      if ((count?.n || 0) >= 20) return json({ error: "Free edition supports up to 20 active topics" }, 400);
+    }
     const priority = PRIORITIES.has(body.priority) ? body.priority : "Medium";
     await env.DB.prepare("UPDATE topics SET name=?,query=?,languages=?,domains=?,exclusions=?,priority=?,active=? WHERE id=?")
       .bind(body.name.trim(), body.query.trim(), body.languages || "en,ru", body.domains || "", body.exclusions || "", priority, body.active === false ? 0 : 1, id).run();
