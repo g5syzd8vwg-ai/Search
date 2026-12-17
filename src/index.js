@@ -100,10 +100,10 @@ async function doSearch(env) {
   if (topics.length > 20) return { added: 0, skipped: "free_mode_limit_20_active_topics" };
   if (!env.TAVILY_API_KEY) throw new Error("TAVILY_API_KEY is not configured");
   const state = await env.DB.prepare("SELECT next_topic_offset FROM monitor_state WHERE id=1").first();
-  const start = (Number(state?.next_topic_offset || 0) % topics.length);
-  const batchSize = Math.min(5, topics.length);
-  const batch = Array.from({ length: batchSize }, (_, i) => topics[(start + i) % topics.length]);
-  const nextOffset = (start + batchSize) % topics.length;
+  const start = Number(state?.next_topic_offset || 0) % topics.length;
+  const batchSize = Math.min(5, topics.length - start);
+  const batch = topics.slice(start, start + batchSize);
+  const nextOffset = start + batchSize >= topics.length ? 0 : start + batchSize;
   const month = new Date().toISOString().slice(0, 7);
   const usage = await env.DB.prepare("SELECT search_calls FROM monthly_usage WHERE month_key = ?").bind(month).first();
   if ((usage?.search_calls || 0) >= MONTHLY_SEARCH_CAP) return { added: 0, skipped: "monthly_free_quota_guard" };
@@ -126,7 +126,7 @@ async function doSearch(env) {
   let added = 0;
   const notifications = [];
   for (const result of (data.results || [])) {
-    for (const topic of topics) {
+    for (const topic of batch) {
       const match = matchesTopic(topic, result);
       if (!match) continue;
       const url = String(result.url || "").split("#")[0].replace(/\/$/, "");
