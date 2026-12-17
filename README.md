@@ -10,7 +10,7 @@ IIM is a self-hosted PWA for monitoring public web sources using user-defined to
 - Web Push — browser notifications using VAPID; no paid push provider.
 - AI API disabled — local keyword/relevance scoring is used. No OpenAI API calls are made.
 
-The worker makes one combined search request per hour for a batch of up to five active topic profiles. With 1–5 active topics, each is checked hourly; with 6–10 topics, each is checked about every two hours; with 11–15, about every three hours; with 16–20, about every four hours. The worker rotates batches so every active topic is covered. This is designed to stay below the 1,000 monthly Tavily free credits on a normal month. A hard guard stops searches at 900 credits in the current calendar month to leave room for usage variance and manual testing. Tavily basic search is expected to cost one credit per call; confirm current account usage in the Tavily dashboard.
+The worker makes one combined search request per hour for a batch of up to five active topic profiles. Each topic phrase is shortened to keep the combined provider query compact. With 1–5 active topics, each is checked hourly; with 6–10 topics, each is checked about every two hours; with 11–15, about every three hours; with 16–20, about every four hours. The worker rotates batches so every active topic is covered. This is designed to stay below the 1,000 monthly Tavily free credits on a normal month. A hard guard stops searches at 900 credits in the current calendar month to leave room for usage variance and manual testing. Tavily basic search is expected to cost one credit per call; confirm current account usage in the Tavily dashboard.
 
 Cloudflare Workers Free currently includes 100,000 requests/day. D1 Free currently includes 5 million rows read/day, 100,000 rows written/day and 5 GB total storage. These provider limits and free-plan terms can change. The app itself does not require a paid Render instance or paid PostgreSQL database.
 
@@ -19,7 +19,7 @@ Cloudflare Workers Free currently includes 100,000 requests/day. D1 Free current
 1. Create a free Cloudflare account.
 2. In Cloudflare Dashboard, create a D1 database named iim-db.
 3. Copy the database UUID and replace REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID in wrangler.jsonc.
-5. Run schema.sql in the D1 database Query editor once to create the tables.
+4. Run schema.sql in the D1 database Query editor once to create the tables.
 6. Connect this GitHub repository to Cloudflare Workers Builds, or deploy with Wrangler from a local terminal.
 7. Configure these Worker secrets:
    - IIM_ACCESS_TOKEN — a long random access password used to sign in to the PWA.
@@ -65,7 +65,7 @@ To generate a VAPID key pair locally, run npm run generate:vapid and copy the pr
 - Monthly Tavily credit counter is stored in D1. Search automatically stops at 900 credits per month.
 - Search is limited to the provider's recent-result window; the app deduplicates URLs per topic.
 - AI analysis is disabled in the free edition. Relevance score and priority are calculated locally; this is not an LLM assessment.
-- Push is sent as one summary notification per hourly scan when new results are found.
+- Push is sent as one summary notification per hourly scan when new results are found, to up to three registered browser devices.
 
 ## API and health
 
