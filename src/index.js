@@ -1,0 +1,230 @@
+import { buildPushPayload } from "@block65/webcrypto-web-push";
+
+const PRIORITIES = new Set(["Critical", "High", "Medium", "Low"]);
+const MONTHLY_SEARCH_CAP = 900;
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  });
+}
+function clean(value) { return String(value ?? "").replace(/\\s+/g, " ").trim(); }
+function splitLines(value) { return String(value || "").split(/[,\\n]/).map(x => x.trim()).filter(Boolean); }
+function hashText(value) {
+  // Stable non-cryptographic URL key; collisions are additionally constrained by the full URL in practice.
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+}
+function topicView(t) {
+  return { id: t.id, name: t.name, query: t.query, languages: t.languages, domains: t.domains, exclusions: t.exclusions, priority: t.priority, active: !!t.active };
+}
+function auth(request, env) {
+  const expected = env.IIM_ACCESS_TOKEN || "";
+  const actual = request.headers.get("X-IIM-Token") || "";
+  return !!expected && actual.length === expected.length && actual === expected;
+}
+function requireAuth(request, env) {
+  if (!auth(request, env)) return json({ error: "Unauthorized" }, 401);
+  return null;
+}
+async function parseBody(request) {
+  try { return await request.json(); } catch { return null; }
+}
+function validTopic(body) {
+  return body && typeof body.name === "string" && body.name.trim().length >= 2 &&
+    typeof body.query === "string" && body.query.trim().length >= 3;
+}
+async function getTopics(env, activeOnly = false) {
+  const sql = activeOnly
+    ? "SELECT * FROM topics WHERE active = 1 ORDER BY id"
+    : "SELECT * FROM topics ORDER BY created_at DESC";
+  const result = await env.DB.prepare(sql).all();
+  return result.results || [];
+}
+function terms(text) {
+  const stop = new Set(["about","after","before","from","with","that","this","into","over","under","для","при","как","или","это","что","the","and","for","are","was","were","на","по","из","все","новый","новая","новые","search","find","news","recent","information"]);
+  return [...new Set((String(text).toLowerCase().match(/[\\p{L}\\p{N}-]{3,}/gu) || []).filter(w => !stop.has(w)))];
+}
+function matchesTopic(topic, result) {
+  const title = clean(result.title);
+  const content = clean(result.content);
+  const hay = (title + " " + content + " " + result.url).toLowerCase();
+  const words = terms(topic.query);
+  if (!words.length) return null;
+  const matched = words.filter(w => hay.includes(w));
+  const ratio = matched.length / words.length;
+  const providerScore = Number(result.score || 0);
+  if (!matched.length || (words.length >= 4 && ratio < 0.15)) return null;
+  const url = String(result.url || "");
+  let host = "";
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return null; }
+  const include = splitLines(topic.domains).map(x => x.toLowerCase().replace(/^https?:\\/\\//, ""));
+  if (include.length && !include.some(d => host === d || host.endsWith("." + d))) return null;
+  const excludes = splitLines(topic.exclusions).map(x => x.toLowerCase());
+  if (excludes.some(x => (hay + " " + url.toLowerCase()).includes(x))) return null;
+  const score = Math.max(0, Math.min(1, providerScore * 0.65 + ratio * 0.35));
+  if (score < 0.25) return null;
+  const urgent = /urgent|critical|emergency|recall|ban|accident|incident|обязательн|срочн|авари|запрет|отзыв/i.test(title + " " + content);
+  const severity = urgent ? (topic.priority === "Critical" ? "Critical" : "High") : topic.priority;
+  return { host, score, severity, summary: content.slice(0, 700) || "Найдена публикация, совпадающая с поисковым профилем." };
+}
+async function sendPush(env, payload) {
+  const publicKey = env.VAPID_PUBLIC_KEY;
+  const privateKey = env.VAPID_PRIVATE_KEY;
+  if (!publicKey || !privateKey) return 0;
+  const rows = await env.DB.prepare("SELECT endpoint, subscription_json FROM push_subscriptions").all();
+  let sent = 0;
+  for (const row of rows.results || []) {
+    try {
+      const subscription = JSON.parse(row.subscription_json);
+      const pushRequest = await buildPushPayload(
+        { data: JSON.stringify(payload), options: { ttl: 3600 } },
+        subscription,
+        { subject: env.VAPID_SUBJECT || "mailto:admin@example.com", publicKey, privateKey }
+      );
+      const response = await fetch(subscription.endpoint, pushRequest);
+      if (response.ok) sent++;
+      else if (response.status === 404 || response.status === 410) {
+        await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(row.endpoint).run();
+      }
+    } catch (error) {
+      console.error("Push delivery failed", error?.message || error);
+    }
+  }
+  return sent;
+}
+async function doSearch(env) {
+  const topics = await getTopics(env, true);
+  if (!topics.length) return { added: 0, skipped: "no_active_topics" };
+  if (!env.TAVILY_API_KEY) throw new Error("TAVILY_API_KEY is not configured");
+  const month = new Date().toISOString().slice(0, 7);
+  const usage = await env.DB.prepare("SELECT search_calls FROM monthly_usage WHERE month_key = ?").bind(month).first();
+  if ((usage?.search_calls || 0) >= MONTHLY_SEARCH_CAP) return { added: 0, skipped: "monthly_free_quota_guard" };
+
+  const queryParts = topics.slice(0, 20).map(t => "(" + clean(t.query).slice(0, 180) + ")");
+  const languages = [...new Set(topics.flatMap(t => splitLines(t.languages)))].slice(0, 8);
+  const query = "Find recent public web pages matching any of these topics: " + queryParts.join(" OR ") +
+    (languages.length ? ". Relevant languages: " + languages.join(", ") : "");
+  const response = await fetch("https://api.tavily.com/search", {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + env.TAVILY_API_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ query, search_depth: "basic", topic: "general", time_range: "day", max_results: 20, include_answer: false, include_raw_content: false, include_usage: true })
+  });
+  if (!response.ok) throw new Error("Tavily search failed: HTTP " + response.status);
+  const data = await response.json();
+  await env.DB.prepare("INSERT INTO monthly_usage (month_key, search_calls) VALUES (?, 1) ON CONFLICT(month_key) DO UPDATE SET search_calls = search_calls + 1").bind(month).run();
+
+  let added = 0;
+  for (const result of (data.results || [])) {
+    for (const topic of topics) {
+      const match = matchesTopic(topic, result);
+      if (!match) continue;
+      const url = String(result.url || "").split("#")[0].replace(/\\/$/, "");
+      const digest = hashText(url);
+      const title = clean(result.title) || "Untitled publication";
+      const summary = match.summary;
+      const inserted = await env.DB.prepare(
+        "INSERT OR IGNORE INTO items (topic_id,title,url,source,summary,language,relevance,severity,url_hash) VALUES (?,?,?,?,?,?,?,?,?)"
+      ).bind(topic.id, title, url, match.host, summary, "", match.score, match.severity, digest).run();
+      if (inserted.meta?.changes) {
+        added++;
+        await sendPush(env, { title: "IIM · " + match.severity + ": " + title.slice(0, 100), body: topic.name + ": " + summary.slice(0, 180), url });
+      }
+    }
+  }
+  return { added, topics: topics.length, results: (data.results || []).length, credits: data.usage?.credits ?? 1 };
+}
+async function handleApi(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  if (path === "/api/health" && request.method === "GET") {
+    const state = await env.DB.prepare("SELECT last_scan_at,last_status,last_message FROM monitor_state WHERE id=1").first();
+    return json({ status: "ok", service: "IIM", version: "0.2.0-free", last_scan_at: state?.last_scan_at || null, scan_status: state?.last_status || "not_started" });
+  }
+  const denied = requireAuth(request, env);
+  if (denied) return denied;
+  if (path === "/api/config" && request.method === "GET") return json({ vapid_public_key: env.VAPID_PUBLIC_KEY || "", search_interval_minutes: 60, ai_enabled: false, monthly_search_cap: MONTHLY_SEARCH_CAP });
+  if (path === "/api/topics" && request.method === "GET") return json((await getTopics(env)).map(topicView));
+  if (path === "/api/topics" && request.method === "POST") {
+    const body = await parseBody(request);
+    if (!validTopic(body)) return json({ error: "Invalid topic data" }, 400);
+    const priority = PRIORITIES.has(body.priority) ? body.priority : "Medium";
+    const result = await env.DB.prepare("INSERT INTO topics (name,query,languages,domains,exclusions,priority,active) VALUES (?,?,?,?,?,?,?)")
+      .bind(body.name.trim(), body.query.trim(), body.languages || "en,ru", body.domains || "", body.exclusions || "", priority, body.active === false ? 0 : 1).run();
+    const row = await env.DB.prepare("SELECT * FROM topics WHERE id=?").bind(result.meta.last_row_id).first();
+    return json(topicView(row), 201);
+  }
+  const topicMatch = path.match(/^\\/api\\/topics\\/(\\d+)$/);
+  if (topicMatch && request.method === "PUT") {
+    const id = Number(topicMatch[1]), body = await parseBody(request);
+    if (!validTopic(body)) return json({ error: "Invalid topic data" }, 400);
+    const priority = PRIORITIES.has(body.priority) ? body.priority : "Medium";
+    await env.DB.prepare("UPDATE topics SET name=?,query=?,languages=?,domains=?,exclusions=?,priority=?,active=? WHERE id=?")
+      .bind(body.name.trim(), body.query.trim(), body.languages || "en,ru", body.domains || "", body.exclusions || "", priority, body.active === false ? 0 : 1, id).run();
+    const row = await env.DB.prepare("SELECT * FROM topics WHERE id=?").bind(id).first();
+    return row ? json(topicView(row)) : json({ error: "Topic not found" }, 404);
+  }
+  if (topicMatch && request.method === "DELETE") {
+    await env.DB.prepare("DELETE FROM topics WHERE id=?").bind(Number(topicMatch[1])).run();
+    return json({ ok: true });
+  }
+  if (path === "/api/items" && request.method === "GET") {
+    const limit = Math.min(300, Math.max(1, Number(url.searchParams.get("limit") || 100)));
+    const topicId = Number(url.searchParams.get("topic_id") || 0);
+    const query = topicId
+      ? env.DB.prepare("SELECT i.*,t.name AS topic FROM items i JOIN topics t ON t.id=i.topic_id WHERE i.topic_id=? ORDER BY i.discovered_at DESC LIMIT ?").bind(topicId, limit)
+      : env.DB.prepare("SELECT i.*,t.name AS topic FROM items i JOIN topics t ON t.id=i.topic_id ORDER BY i.discovered_at DESC LIMIT ?").bind(limit);
+    const rows = await query.all();
+    return json((rows.results || []).map(i => ({ ...i, discovered_at: i.discovered_at })));
+  }
+  if (path === "/api/push/subscribe" && request.method === "POST") {
+    const body = await parseBody(request);
+    if (!body?.endpoint || !body?.keys?.p256dh || !body?.keys?.auth || !String(body.endpoint).startsWith("https://")) return json({ error: "Invalid push subscription" }, 400);
+    await env.DB.prepare("INSERT INTO push_subscriptions (endpoint,subscription_json) VALUES (?,?) ON CONFLICT(endpoint) DO UPDATE SET subscription_json=excluded.subscription_json")
+      .bind(body.endpoint, JSON.stringify(body)).run();
+    return json({ ok: true });
+  }
+  if (path === "/api/push/test" && request.method === "POST") {
+    const sent = await sendPush(env, { title: "IIM: тестовое уведомление", body: "Push-уведомления настроены.", url: "/" });
+    return json({ sent });
+  }
+  if (path === "/api/export" && request.method === "GET") {
+    const topics = (await getTopics(env)).map(topicView);
+    const items = await env.DB.prepare("SELECT topic_id,title,url,summary,severity,discovered_at FROM items ORDER BY discovered_at DESC").all();
+    return json({ exported_at: new Date().toISOString(), topics, items: items.results || [] });
+  }
+  return json({ error: "Not found" }, 404);
+}
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/")) {
+      try { return await handleApi(request, env); }
+      catch (error) { console.error("IIM API error", error?.stack || error); return json({ error: "Internal server error" }, 500); }
+    }
+    return env.ASSETS.fetch(request);
+  },
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil((async () => {
+      const at = new Date().toISOString();
+      try {
+        const result = await doSearch(env);
+        await env.DB.prepare("UPDATE monitor_state SET last_scan_at=?,last_status=?,last_message=? WHERE id=1")
+          .bind(at, result.skipped ? "skipped" : "ok", JSON.stringify(result)).run();
+        console.log("IIM scheduled scan", result);
+      } catch (error) {
+        await env.DB.prepare("UPDATE monitor_state SET last_scan_at=?,last_status=?,last_message=? WHERE id=1")
+          .bind(at, "error", String(error?.message || error).slice(0, 500)).run();
+        console.error("IIM scheduled scan failed", error?.stack || error);
+      }
+    })());
+  }
+};
