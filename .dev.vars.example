@@ -1,0 +1,5 @@
+IIM_ACCESS_TOKEN=replace-with-long-random-secret
+TAVILY_API_KEY=
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
+VAPID_SUBJECT=mailto:admin@example.com
