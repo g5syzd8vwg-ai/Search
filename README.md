@@ -1,4 +1,4 @@
-# Internet Intelligence Monitor (IIM) — Free Edition 0.2.0
+# Internet Intelligence Monitor (IIM) — Free Edition 0.2.1
 
 IIM is a self-hosted PWA for monitoring public web sources using user-defined topic profiles.
 
@@ -10,7 +10,7 @@ IIM is a self-hosted PWA for monitoring public web sources using user-defined to
 - Web Push — browser notifications using VAPID; no paid push provider.
 - AI API disabled — local keyword/relevance scoring is used. No OpenAI API calls are made.
 
-The worker makes one combined search request per hour for all active topic profiles (up to 20 profiles included in the combined query). This is designed to stay below the 1,000 monthly Tavily free credits on a normal month. A hard guard stops searches at 900 credits in the current calendar month to leave room for usage variance and manual testing. Tavily basic search is expected to cost one credit per call; confirm current account usage in the Tavily dashboard.
+The worker makes one combined search request per hour for a batch of up to five active topic profiles. With 1–5 active topics, each is checked hourly; with 6–10 topics, each is checked about every two hours; with 11–15, about every three hours; with 16–20, about every four hours. The worker rotates batches so every active topic is covered. This is designed to stay below the 1,000 monthly Tavily free credits on a normal month. A hard guard stops searches at 900 credits in the current calendar month to leave room for usage variance and manual testing. Tavily basic search is expected to cost one credit per call; confirm current account usage in the Tavily dashboard.
 
 Cloudflare Workers Free currently includes 100,000 requests/day. D1 Free currently includes 5 million rows read/day, 100,000 rows written/day and 5 GB total storage. These provider limits and free-plan terms can change. The app itself does not require a paid Render instance or paid PostgreSQL database.
 
@@ -19,7 +19,6 @@ Cloudflare Workers Free currently includes 100,000 requests/day. D1 Free current
 1. Create a free Cloudflare account.
 2. In Cloudflare Dashboard, create a D1 database named iim-db.
 3. Copy the database UUID and replace REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID in wrangler.jsonc.
-4. Replace the database UUID in wrangler.jsonc with the ID of the D1 database you created.
 5. Run schema.sql in the D1 database Query editor once to create the tables.
 6. Connect this GitHub repository to Cloudflare Workers Builds, or deploy with Wrangler from a local terminal.
 7. Configure these Worker secrets:
@@ -61,8 +60,8 @@ You may skip the VAPID secrets at first; the dashboard and search work without b
 
 ## Usage controls
 
-- One search request per hour across all active topics; topics are combined into one provider query and results are assigned locally using keyword overlap, domain filters and exclusions.
-- Maximum 20 topic profiles are included in each combined search request.
+- One search request per hour across a rotating batch of up to five active topics; results are assigned locally using keyword overlap, domain filters and exclusions.
+- Maximum 20 active topic profiles. Each batch of five is scanned hourly; topics are revisited every 1–4 hours depending on the number of active profiles.
 - Monthly Tavily credit counter is stored in D1. Search automatically stops at 900 credits per month.
 - Search is limited to the provider's recent-result window; the app deduplicates URLs per topic.
 - AI analysis is disabled in the free edition. Relevance score and priority are calculated locally; this is not an LLM assessment.
@@ -89,5 +88,5 @@ You may skip the VAPID secrets at first; the dashboard and search work without b
 
 ## Version history
 
-- 0.2.0-free — Cloudflare Workers + D1 + Tavily, hourly combined search, free quota guard, local scoring, optional browser push.
+- 0.2.1-free — Cloudflare Workers + D1 + Tavily, rotating hourly topic batches, free quota guard, local scoring, optional browser push.
 - 0.1.1 — original FastAPI/Render implementation retained in the repository history.
