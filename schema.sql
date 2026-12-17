@@ -1,5 +1,3 @@
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS topics (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -45,6 +43,7 @@ CREATE TABLE IF NOT EXISTS monitor_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   last_scan_at TEXT,
   last_status TEXT NOT NULL DEFAULT 'not_started',
-  last_message TEXT NOT NULL DEFAULT ''
+  last_message TEXT NOT NULL DEFAULT '',
+  next_topic_offset INTEGER NOT NULL DEFAULT 0
 );
 INSERT OR IGNORE INTO monitor_state (id, last_status) VALUES (1, 'not_started');
