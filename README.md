@@ -56,7 +56,7 @@ Install Node.js 20+, then run:
     npx wrangler secret put VAPID_SUBJECT
     npm run deploy
 
-You may skip the VAPID secrets at first; the dashboard and search work without browser push until those secrets are configured. Do not publish or commit private keys.
+To generate a VAPID key pair locally, run npm run generate:vapid and copy the printed values into Worker secrets. You may skip the VAPID secrets at first; the dashboard and search work without browser push until those secrets are configured. Do not publish or commit private keys.
 
 ## Usage controls
 
