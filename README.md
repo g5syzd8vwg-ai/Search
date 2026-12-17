@@ -64,7 +64,7 @@ To generate a VAPID key pair locally, run npm run generate:vapid and copy the pr
 - Monthly Tavily credit counter is stored in D1. Search automatically stops at 900 credits per month.
 - Search is limited to the provider's recent-result window; the app deduplicates URLs per topic.
 - AI analysis is disabled in the free edition. Relevance score and priority are calculated locally; this is not an LLM assessment.
-- Push is sent as one summary notification per hourly scan when new results are found, to up to three registered browser devices.
+- Push is sent as one summary notification per hourly scan when new results are found, to the primary registered browser device.
 
 ## API and health
 
