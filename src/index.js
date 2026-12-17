@@ -118,6 +118,7 @@ async function doSearch(env) {
   await env.DB.prepare("INSERT INTO monthly_usage (month_key, search_calls) VALUES (?, ?) ON CONFLICT(month_key) DO UPDATE SET search_calls = search_calls + excluded.search_calls").bind(month, credits).run();
 
   let added = 0;
+  const notifications = [];
   for (const result of (data.results || [])) {
     for (const topic of topics) {
       const match = matchesTopic(topic, result);
@@ -131,9 +132,17 @@ async function doSearch(env) {
       ).bind(topic.id, title, url, match.host, summary, "", match.score, match.severity, digest).run();
       if (inserted.meta?.changes) {
         added++;
-        await sendPush(env, { title: "IIM · " + match.severity + ": " + title.slice(0, 100), body: topic.name + ": " + summary.slice(0, 180), url });
+        notifications.push({ title, topic: topic.name, severity: match.severity, url });
       }
     }
+  }
+  if (notifications.length) {
+    const first = notifications[0];
+    await sendPush(env, {
+      title: "IIM: найдено новых публикаций — " + notifications.length,
+      body: first.topic + " · " + first.severity + ": " + first.title.slice(0, 120),
+      url: first.url
+    });
   }
   return { added, topics: topics.length, results: (data.results || []).length, credits };
 }
