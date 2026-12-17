@@ -1,0 +1,9 @@
+fastapi==0.115.12
+uvicorn[standard]==0.34.2
+SQLAlchemy==2.0.40
+psycopg[binary]==3.2.9
+requests==2.32.3
+feedparser==6.0.11
+pywebpush==2.0.3
+openai==1.82.0
+python-multipart==0.0.20
