@@ -153,6 +153,50 @@ async function doSearch(env) {
   }
   return { added, active_topics: topics.length, topics_scanned: batch.map(t => t.name), next_batch_offset: nextOffset, results: (data.results || []).length, credits };
 }
+function analyzeItem(item) {
+  const queryWords = terms(item.topic_query || "");
+  const text = clean(item.summary || "");
+  const sentences = text.split(/(?<=[.!?])\\s+(?=[A-ZА-ЯЁ0-9])/u).map(clean).filter(Boolean);
+  const scored = sentences.map((sentence, index) => {
+    const lower = sentence.toLowerCase();
+    const hits = queryWords.filter(word => lower.includes(word));
+    const signal = /incident|accident|casualt|fatalit|injur|collision|grounding|fire|explosion|pollution|spill|detention|sanction|regulation|amendment|circular|investigation|report|авари|инцидент|погиб|пострада|столкнов|посадк|пожар|взрыв|загрязнен|разлив|задержан|санкц|регламент|поправк|циркуляр|расследован|отч[её]т/i.test(sentence);
+    return { sentence, score: hits.length * 3 + (signal ? 2 : 0) - index * 0.01, hits, signal };
+  }).sort((a,b) => b.score - a.score);
+  const chosen = scored.slice(0, 2).sort((a,b) => sentences.indexOf(a.sentence) - sentences.indexOf(b.sentence));
+  let brief = chosen.map(x => x.sentence).join(" ");
+  if (!brief) brief = text || "В источнике нет текстового фрагмента для автоматической справки.";
+  if (brief.length > 360) brief = brief.slice(0, 357).replace(/\\s+\\S*$/, "") + "…";
+  const matched = [...new Set(scored.flatMap(x => x.hits))].slice(0, 6);
+  const severity = item.severity || "Low";
+  const relevance = Number(item.relevance || 0);
+  let recommendation, decision;
+  if (severity === "Critical") {
+    recommendation = "Изучить в первую очередь";
+    decision = "urgent";
+  } else if (severity === "High" || relevance >= 0.55) {
+    recommendation = "Изучить";
+    decision = "review";
+  } else if (severity === "Medium" || relevance >= 0.3) {
+    recommendation = "Проверить при наличии времени";
+    decision = "check";
+  } else {
+    recommendation = "Наблюдать";
+    decision = "monitor";
+  }
+  const reasons = [];
+  if (matched.length) reasons.push("Совпадения с темой: " + matched.join(", "));
+  if (severity === "Critical" || severity === "High") reasons.push("Высокий уровень приоритета материала: " + severity);
+  if (!reasons.length) reasons.push("Недостаточно явных сигналов для высокого приоритета; оценка основана на доступном фрагменте.");
+  return {
+    brief,
+    recommendation,
+    decision,
+    reason: reasons.join(". ") + ".",
+    relevance: Math.round(relevance * 100),
+    assessment_type: "rule_based"
+  };
+}
 async function handleApi(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -199,10 +243,10 @@ async function handleApi(request, env) {
     const limit = Math.min(300, Math.max(1, Number(url.searchParams.get("limit") || 100)));
     const topicId = Number(url.searchParams.get("topic_id") || 0);
     const query = topicId
-      ? env.DB.prepare("SELECT i.*,t.name AS topic FROM items i JOIN topics t ON t.id=i.topic_id WHERE i.topic_id=? ORDER BY i.discovered_at DESC LIMIT ?").bind(topicId, limit)
-      : env.DB.prepare("SELECT i.*,t.name AS topic FROM items i JOIN topics t ON t.id=i.topic_id ORDER BY i.discovered_at DESC LIMIT ?").bind(limit);
+      ? env.DB.prepare("SELECT i.*,t.name AS topic,t.query AS topic_query FROM items i JOIN topics t ON t.id=i.topic_id WHERE i.topic_id=? ORDER BY i.discovered_at DESC LIMIT ?").bind(topicId, limit)
+      : env.DB.prepare("SELECT i.*,t.name AS topic,t.query AS topic_query FROM items i JOIN topics t ON t.id=i.topic_id ORDER BY i.discovered_at DESC LIMIT ?").bind(limit);
     const rows = await query.all();
-    return json((rows.results || []).map(i => ({ ...i, discovered_at: i.discovered_at })));
+    return json((rows.results || []).map(i => ({ ...i, discovered_at: i.discovered_at, analysis: analyzeItem(i) })));
   }
   if (path === "/api/push/subscribe" && request.method === "POST") {
     const body = await parseBody(request);
