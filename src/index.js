@@ -155,8 +155,13 @@ async function doSearch(env) {
 }
 function analyzeItem(item) {
   const queryWords = terms(item.topic_query || "");
-  const text = clean(item.summary || "");
-  const sentences = text.split(/(?<=[.!?])\\s+(?=[A-ZА-ЯЁ0-9])/u).map(clean).filter(Boolean);
+  const title = clean(item.title || "");
+  let text = String(item.summary || "").replace(/<[^>]*>/g, " ").replace(/^\\s*#+\\s*/gm, "").replace(/\\[([^\\]]+)\\]\\([^)]*\\)/g, "$1");
+  text = clean(text);
+  if (title && text.toLowerCase().startsWith(title.toLowerCase())) {
+    text = clean(text.slice(title.length).replace(/^[-–—:|#\\s]+/, ""));
+  }
+  const sentences = text.split(/(?<=[.!?])\\s+/u).map(clean).filter(s => s.length > 35);
   const scored = sentences.map((sentence, index) => {
     const lower = sentence.toLowerCase();
     const hits = queryWords.filter(word => lower.includes(word));
@@ -165,36 +170,35 @@ function analyzeItem(item) {
   }).sort((a,b) => b.score - a.score);
   const chosen = scored.slice(0, 2).sort((a,b) => sentences.indexOf(a.sentence) - sentences.indexOf(b.sentence));
   let brief = chosen.map(x => x.sentence).join(" ");
-  if (!brief) brief = text || "В источнике нет текстового фрагмента для автоматической справки.";
-  if (brief.length > 360) brief = brief.slice(0, 357).replace(/\\s+\\S*$/, "") + "…";
+  if (!brief) brief = text || "По доступному фрагменту источника недостаточно текста для краткой справки.";
+  if (brief.length > 260) brief = brief.slice(0, 257).replace(/\\s+\\S*$/, "") + "…";
   const matched = [...new Set(scored.flatMap(x => x.hits))].slice(0, 6);
-  const severity = item.severity || "Low";
   const relevance = Number(item.relevance || 0);
+  const signals = [...new Set(scored.filter(x => x.signal).map(x => x.sentence))].length;
   let recommendation, decision;
-  if (severity === "Critical") {
-    recommendation = "Изучить в первую очередь";
-    decision = "urgent";
-  } else if (severity === "High" || relevance >= 0.55) {
+  if (signals > 0 || relevance >= 0.6) {
     recommendation = "Изучить";
     decision = "review";
-  } else if (severity === "Medium" || relevance >= 0.3) {
-    recommendation = "Проверить при наличии времени";
+  } else if (relevance >= 0.3 || matched.length >= 2) {
+    recommendation = "Проверить";
     decision = "check";
   } else {
     recommendation = "Наблюдать";
     decision = "monitor";
   }
   const reasons = [];
-  if (matched.length) reasons.push("Совпадения с темой: " + matched.join(", "));
-  if (severity === "Critical" || severity === "High") reasons.push("Высокий уровень приоритета материала: " + severity);
-  if (!reasons.length) reasons.push("Недостаточно явных сигналов для высокого приоритета; оценка основана на доступном фрагменте.");
+  reasons.push("Совпадение с поисковой темой: " + Math.round(relevance * 100) + "%");
+  if (matched.length) reasons.push("ключевые слова: " + matched.join(", "));
+  if (signals) reasons.push("обнаружены признаки значимого события в тексте");
+  else reasons.push("явные признаки значимого события в доступном фрагменте не обнаружены");
   return {
     brief,
     recommendation,
     decision,
-    reason: reasons.join(". ") + ".",
+    reason: reasons.join("; ") + ".",
     relevance: Math.round(relevance * 100),
-    assessment_type: "rule_based"
+    topic_priority: item.severity || "Low",
+    assessment_type: "extractive_rule_based"
   };
 }
 async function handleApi(request, env) {
