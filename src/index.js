@@ -240,6 +240,61 @@ function analyzeItem(item) {
     assessment_type: "extractive_rule_based"
   };
 }
+
+function safeArticleUrl(value) {
+  let u;
+  try { u = new URL(value); } catch { return null; }
+  if (!["http:", "https:"].includes(u.protocol) || u.username || u.password) return null;
+  const host = u.hostname.toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
+      /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) || /^\[?(::1|fc|fd|fe80):?/i.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host)) return null;
+  return u;
+}
+async function extractArticle(url) {
+  const target = safeArticleUrl(url);
+  if (!target) throw new Error("Недопустимый адрес первоисточника.");
+  const response = await fetch(target.toString(), {
+    headers: {
+      "User-Agent": "Mozilla/5.0 (compatible; IIM-ArticleReader/1.0; +https://search.g5syzd8vwg.workers.dev)",
+      "Accept": "text/html,application/xhtml+xml"
+    },
+    redirect: "follow",
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!response.ok) throw new Error("Первоисточник вернул HTTP " + response.status + ".");
+  const contentType = response.headers.get("content-type") || "";
+  if (!/text\/html|application\/xhtml\+xml/i.test(contentType)) throw new Error("Первоисточник не отдаёт HTML-статью.");
+  const length = Number(response.headers.get("content-length") || 0);
+  if (length > 2_500_000) throw new Error("Статья слишком большая для автоматического извлечения.");
+  let title = "", description = "", articleText = "", bodyText = "";
+  let depth = 0;
+  const capture = {
+    element(element) {
+      depth++;
+      element.onEndTag(() => { depth = Math.max(0, depth - 1); });
+    },
+    text(text) {
+      if (depth > 0 && articleText.length < 50000) articleText += text.text + " ";
+    }
+  };
+  const metadata = new HTMLRewriter()
+    .on("title", { text(t) { title += t.text; } })
+    .on('meta[property="og:title"], meta[name="twitter:title"]', { element(e) { title ||= e.getAttribute("content") || ""; } })
+    .on('meta[name="description"], meta[property="og:description"]', { element(e) { description ||= e.getAttribute("content") || ""; } })
+    .on("script,style,noscript,svg,nav,footer,header,aside,form,iframe", { element(e) { e.remove(); } })
+    .on("article, [itemprop='articleBody'], main, .article-body, .article-content, .post-content, .entry-content", capture)
+    .on("body", { text(t) { if (bodyText.length < 50000) bodyText += t.text + " "; } });
+  await metadata.transform(response).text();
+  const normalize = value => clean(value.replace(/[\u00a0\u200b]/g, " ").replace(/\s+([,.!?;:])/g, "$1"));
+  articleText = normalize(articleText);
+  bodyText = normalize(bodyText);
+  const text = (articleText.length >= 350 ? articleText : bodyText).slice(0, 18000);
+  if (text.length < 180) throw new Error("Не удалось извлечь текст статьи: сайт может блокировать автоматическое чтение или отдавать только краткий фрагмент.");
+  return { title: clean(title).slice(0, 300), description: clean(description).slice(0, 700), text, source_url: target.toString() };
+}
+
 async function handleApi(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -290,6 +345,34 @@ async function handleApi(request, env) {
       : env.DB.prepare("SELECT i.*,t.name AS topic,t.query AS topic_query FROM items i JOIN topics t ON t.id=i.topic_id ORDER BY i.discovered_at DESC LIMIT ?").bind(limit);
     const rows = await query.all();
     return json((rows.results || []).map(i => ({ ...i, discovered_at: i.discovered_at, analysis: analyzeItem(i) })));
+  }
+  const articleMatch = path.match(/^\/api\/items\/(\d+)\/article$/);
+  if (articleMatch && request.method === "GET") {
+    const item = await env.DB.prepare(
+      "SELECT i.*,t.query AS topic_query FROM items i JOIN topics t ON t.id=i.topic_id WHERE i.id=?"
+    ).bind(Number(articleMatch[1])).first();
+    if (!item) return json({ error: "Материал не найден." }, 404);
+    try {
+      const article = await extractArticle(item.url);
+      const analysis = analyzeItem({ ...item, title: article.title || item.title, summary: article.text });
+      return json({
+        title: article.title || item.title,
+        description: article.description,
+        summary: analysis.article_summary || analysis.brief,
+        numeric_facts: analysis.numeric_facts || [],
+        extracted_text: article.text,
+        analysis: {
+          relevance: analysis.relevance,
+          recommendation: analysis.recommendation,
+          maritime: analysis.maritime,
+          confidence: "medium",
+          confidence_note: "Сводка сформирована по тексту, извлечённому с первоисточника. Числовые факты приведены как цитируемые фрагменты статьи."
+        },
+        source_url: article.source_url
+      });
+    } catch (error) {
+      return json({ error: error?.message || "Не удалось прочитать статью." }, 422);
+    }
   }
   if (path === "/api/push/subscribe" && request.method === "POST") {
     const body = await parseBody(request);
