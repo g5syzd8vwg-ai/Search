@@ -130,15 +130,23 @@ async function doSearch(env) {
       const match = matchesTopic(topic, result);
       if (!match) continue;
       const url = String(result.url || "").split("#")[0].replace(/\/$/, "");
-      const digest = await hashText(url);
       const title = clean(result.title) || "Untitled publication";
-      const summary = match.summary;
+      const eventText = title + " " + clean(result.content);
+      const maritime = classifyMaritime(eventText);
+      const maritimeRelated = maritime.category !== "other" ||
+        /maritime|merchant vessel|cargo ship|commercial vessel|судн|морск|танкер|контейнеровоз/i.test(eventText);
+      if (!maritimeRelated) continue;
+      const digest = await hashText(url);
+      const eventDate = extractEventDate(eventText) || String(result.published_date || "").slice(0, 10);
+      const eventWords = terms(eventText).filter(w => !terms(topic.query).includes(w)).slice(0, 24).sort();
+      const eventKey = await hashText([maritime.category, eventDate, ...eventWords.slice(0, 12)].join("|").slice(0, 600));
+      const summary = clean(result.content).slice(0, 4000) || "Провайдер не вернул текстовый фрагмент.";
       const inserted = await env.DB.prepare(
-        "INSERT OR IGNORE INTO items (topic_id,title,url,source,summary,language,relevance,severity,url_hash) VALUES (?,?,?,?,?,?,?,?,?)"
-      ).bind(topic.id, title, url, match.host, summary, "", match.score, match.severity, digest).run();
+        "INSERT OR IGNORE INTO items (topic_id,title,url,source,summary,language,relevance,severity,url_hash,event_key,incident_type) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+      ).bind(topic.id, title, url, match.host, summary, "", match.score, maritime.category === "security" ? "High" : topic.priority, digest, eventKey, maritime.category).run();
       if (inserted.meta?.changes) {
         added++;
-        notifications.push({ title, topic: topic.name, severity: match.severity, url });
+        notifications.push({ title, topic: topic.name, severity: topic.priority, url, category: maritime.category });
       }
     }
   }
@@ -146,8 +154,8 @@ async function doSearch(env) {
   if (notifications.length) {
     const first = notifications[0];
     await sendPush(env, {
-      title: "IIM: найдено новых публикаций — " + notifications.length,
-      body: first.topic + " · " + first.severity + ": " + first.title.slice(0, 120),
+      title: "IIM: новые морские события — " + notifications.length,
+      body: first.topic + " · " + (first.category || "maritime") + ": " + first.title.slice(0, 100),
       url: first.url
     });
   }
@@ -231,7 +239,7 @@ async function handleApi(request, env) {
   const path = url.pathname;
   if (path === "/api/health" && request.method === "GET") {
     const state = await env.DB.prepare("SELECT last_scan_at,last_status,last_message FROM monitor_state WHERE id=1").first();
-    return json({ status: "ok", service: "IIM", version: "0.2.1-free", last_scan_at: state?.last_scan_at || null, scan_status: state?.last_status || "not_started" });
+    return json({ status: "ok", service: "IIM", version: "0.3.0-maritime", last_scan_at: state?.last_scan_at || null, scan_status: state?.last_status || "not_started" });
   }
   const denied = requireAuth(request, env);
   if (denied) return denied;
@@ -290,7 +298,7 @@ async function handleApi(request, env) {
   }
   if (path === "/api/export" && request.method === "GET") {
     const topics = (await getTopics(env)).map(topicView);
-    const items = await env.DB.prepare("SELECT topic_id,title,url,summary,severity,discovered_at FROM items ORDER BY discovered_at DESC").all();
+    const items = await env.DB.prepare("SELECT topic_id,title,url,summary,severity,discovered_at,event_key,incident_type FROM items ORDER BY discovered_at DESC").all();
     return json({ exported_at: new Date().toISOString(), topics, items: items.results || [] });
   }
   return json({ error: "Not found" }, 404);
