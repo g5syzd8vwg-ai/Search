@@ -10,9 +10,10 @@ function itemHtml(i){
  const a=i.analysis||{},m=a.maritime||{};
  const labels={accident:"Морская авария",security:"Морская безопасность",mixed:"Авария / безопасность",investigation:"Расследование",other:"Класс не подтверждён"};
  const facts=[m.vessel&&"Судно: "+m.vessel,m.event_date&&"Дата: "+m.event_date,m.location&&"Место: "+m.location].filter(Boolean);
+ const typeLabels={collision:"столкновение",grounding:"посадка на мель",fire:"пожар",explosion:"взрыв",sinking:"затопление / гибель судна",flooding:"затопление",machinery_failure:"отказ механизмов",cargo_loss:"потеря груза",pollution:"загрязнение",person_overboard:"человек за бортом",injury_fatality:"пострадавшие / погибшие",security_attack:"атака / угроза безопасности",investigation:"расследование"};
  const detailRows=[
   ["Класс события",labels[m.category]||"Не определён"],
-  ["Подтипы",(m.incident_types||[]).join(", ")],
+  ["Подтипы",(m.incident_types||[]).map(t=>typeLabels[t]||t).join(", ")],
   ["Судно",m.vessel],["Дата события",m.event_date],["Место",m.location],
   ["IMO",m.imo],["Флаг",m.flag],["Погибшие",m.fatalities],["Пострадавшие",m.injured],
   ["Рекомендация",a.recommendation],["Релевантность",a.relevance!=null?`${a.relevance}%`:""],
