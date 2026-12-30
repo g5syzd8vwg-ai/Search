@@ -21,12 +21,16 @@ CREATE TABLE IF NOT EXISTS items (
   relevance REAL NOT NULL DEFAULT 0,
   severity TEXT NOT NULL DEFAULT 'Low',
   url_hash TEXT NOT NULL,
+  event_key TEXT,
+  incident_type TEXT NOT NULL DEFAULT 'other',
   discovered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY(topic_id) REFERENCES topics(id) ON DELETE CASCADE,
   UNIQUE(topic_id, url_hash)
 );
 CREATE INDEX IF NOT EXISTS idx_items_discovered ON items(discovered_at DESC);
 CREATE INDEX IF NOT EXISTS idx_items_topic ON items(topic_id);
+CREATE INDEX IF NOT EXISTS idx_items_event_key ON items(event_key);
+CREATE INDEX IF NOT EXISTS idx_items_incident_type ON items(incident_type);
 
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   endpoint TEXT PRIMARY KEY,
