@@ -189,11 +189,11 @@ function classifyMaritime(text) {
 function extractEventDate(text) {
   const iso = text.match(/\b(20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])\b/);
   if (iso) return iso[0];
-  const dmy = text.match(/\b(0?[1-9]|[12]\d|3[01])[.\\/-](0?[1-9]|1[0-2])[.\\/-](20\d{2})\b/);
+  const dmy = text.match(/\b(0?[1-9]|[12]\d|3[01])[./-](0?[1-9]|1[0-2])[./-](20\d{2})\b/);
   return dmy ? dmy[0] : null;
 }
 function extractVessel(text) {
-  const patterns = [/\b(MV|M\\/V|MT|M\\/T|MS|M\\/S|FV)\s+([A-Z0-9][A-Z0-9 .'-]{2,45})/i, /\b(the vessel|ship)\s+([A-Z0-9][A-Z0-9 .'-]{2,35})/i];
+  const patterns = [/\b(MV|M\/V|MT|M\/T|MS|M\/S|FV)\s+([A-Z0-9][A-Z0-9 .'-]{2,45})/i, /\b(the vessel|ship)\s+([A-Z0-9][A-Z0-9 .'-]{2,35})/i];
   for (const re of patterns) { const m = text.match(re); if (m) return clean(m[0]).slice(0, 65); }
   return null;
 }
