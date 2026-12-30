@@ -298,18 +298,29 @@ async function extractArticle(url) {
     .on("body", { text(t) { if (bodyText.length < 50000) bodyText += t.text + " "; } });
   await metadata.transform(response).text();
   const normalize = value => clean(value.replace(/[\u00a0\u200b]/g, " ").replace(/\s+([,.!?;:])/g, "$1"));
-  const sanitizeArticleText = value => value
-    .replace(/(?:window\.)?dfpSlots\b[\s\S]{0,1800}?(?=\s{2,}|$)/gi, " ")
-    .replace(/\b(?:vplayer|site_id|location\.href|primis player|NoVideo|ibmedia_device)\b[^.!?]{0,1200}/gi, " ")
-    .replace(/(?:\b(?:var|let|const)\s+[\w$]+\s*=|\bfunction\s*\(|=>\s*\{|\}\s*;)[^.!?]{0,900}/g, " ")
-    .split(/(?<=[.!?])\s+|(?<=;)\s+/u)
-    .filter(part => {
-      const p = part.trim();
-      if (p.length < 20) return false;
-      if (/\b(?:dfpSlots|vplayer|site_id|location\.href|document\.|window\.|navigator\.|primis|NoVideo)\b/i.test(p)) return false;
-      const symbols = (p.match(/[{}=<>;\\[\\]$]/g) || []).length;
-      return symbols / Math.max(1, p.length) < 0.045;
-    }).join(" ").replace(/\s+/g, " ").trim();
+  const sanitizeArticleText = value => {
+    const stripped = value
+      .replace(/<script\\b[^>]*>[\\s\\S]*?<\\/script>/gi, " ")
+      .replace(/<style\\b[^>]*>[\\s\\S]*?<\\/style>/gi, " ")
+      .replace(/(?:window\\.)?dfpSlots\\b[\\s\\S]{0,3000}?(?=\\s{2,}|$)/gi, " ")
+      .replace(/(?:_tmr\\.push|tnsCounter|liveInternetCounter|top100\\.js|counter\\.js|adfox_[\\w-]*|ym\\(\\d+|gtag\\(|google-analytics|googletag\\.|yaCounter|vplayer|site_id|primis player|NoVideo|ibmedia_device)[\\s\\S]{0,1200}?(?=\\s{2,}|$)/gi, " ")
+      .replace(/(?:https?:)?\\/\\/(?:top-fwz1\\.mail\\.ru|www\\.tns-counter\\.ru|mc\\.yandex\\.ru|st\\.top100\\.ru)\\/[\\w./?=&%-]*/gi, " ");
+    const codeMarkers = /(?:\\b(?:function|var|let|const)\\s+[\\w$]*\\s*\\(?|document\\.|window\\.|navigator\\.|getElementById|createElement|addEventListener|insertBefore|\.push\\(|=>|\\$\\(\\s*['"]|type\\s*:\\s*['"]pageView|start:\\s*\\(new Date\\(\\)\\))/i;
+    return stripped
+      .split(/(?<=[.!?])\\s+|(?<=;)\\s+|\\s{2,}/u)
+      .map(part => part.trim())
+      .filter(part => {
+        if (part.length < 35 || codeMarkers.test(part)) return false;
+        const symbols = (part.match(/[{}=<>;\\[\\]$]/g) || []).length;
+        const words = part.match(/[\\p{L}\\p{N}]{2,}/gu) || [];
+        if (symbols / Math.max(1, part.length) > 0.025 || words.length < 6) return false;
+        if (/^(?:поделиться|продолжить|читать далее|реклама|войти|регистрация)\\b/i.test(part)) return false;
+        return true;
+      })
+      .join(" ")
+      .replace(/\\s+/g, " ")
+      .trim();
+  };
   articleText = sanitizeArticleText(normalize(articleText));
   bodyText = sanitizeArticleText(normalize(bodyText));
   const text = (articleText.length >= 350 ? articleText : bodyText).slice(0, 18000);
