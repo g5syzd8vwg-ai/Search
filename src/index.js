@@ -232,7 +232,8 @@ function analyzeItem(item) {
   if (maritime.types.length) reasons.push("признаки: " + maritime.types.map(t => typeNames[t] || t).join(", "));
   reasons.push("оценка выполнена по заголовку и фрагменту выдачи");
   return {
-    brief, article_summary: articleSummary, numeric_facts: numericFacts,\n    recommendation, decision: recommendation === "Изучить" ? "review" : recommendation === "Проверить" ? "check" : "monitor",
+    brief, article_summary: articleSummary, numeric_facts: numericFacts,
+    recommendation, decision: recommendation === "Изучить" ? "review" : recommendation === "Проверить" ? "check" : "monitor",
     reason: reasons.join("; ") + ".", relevance: Math.round(relevance * 100), topic_priority: item.severity || "Low",
     maritime: { category: maritime.category, incident_types: maritime.types, event_date: extractEventDate(full), vessel: extractVessel(full), location: extractLocation(full) },
     confidence: chosen.length && maritime.category !== "other" ? "medium" : "low",
