@@ -255,15 +255,24 @@ function safeArticleUrl(value) {
 async function extractArticle(url) {
   const target = safeArticleUrl(url);
   if (!target) throw new Error("Недопустимый адрес первоисточника.");
-  const response = await fetch(target.toString(), {
-    headers: {
-      "User-Agent": "Mozilla/5.0 (compatible; IIM-ArticleReader/1.0; +https://search.g5syzd8vwg.workers.dev)",
-      "Accept": "text/html,application/xhtml+xml"
-    },
-    redirect: "follow",
-    signal: AbortSignal.timeout(10000)
-  });
-  if (!response.ok) throw new Error("Первоисточник вернул HTTP " + response.status + ".");
+  let current = target;
+  let response;
+  for (let hop = 0; hop < 4; hop++) {
+    response = await fetch(current.toString(), {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; IIM-ArticleReader/1.0; +https://search.g5syzd8vwg.workers.dev)",
+        "Accept": "text/html,application/xhtml+xml"
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000)
+    });
+    if (![301, 302, 303, 307, 308].includes(response.status)) break;
+    const location = response.headers.get("location");
+    if (!location || hop === 3) throw new Error("Слишком много перенаправлений первоисточника.");
+    current = safeArticleUrl(new URL(location, current).toString());
+    if (!current) throw new Error("Перенаправление ведёт на недопустимый адрес.");
+  }
+  if (!response || !response.ok) throw new Error("Первоисточник вернул HTTP " + (response?.status || "неизвестно") + ".");
   const contentType = response.headers.get("content-type") || "";
   if (!/text\/html|application\/xhtml\+xml/i.test(contentType)) throw new Error("Первоисточник не отдаёт HTML-статью.");
   const length = Number(response.headers.get("content-length") || 0);
@@ -292,7 +301,7 @@ async function extractArticle(url) {
   bodyText = normalize(bodyText);
   const text = (articleText.length >= 350 ? articleText : bodyText).slice(0, 18000);
   if (text.length < 180) throw new Error("Не удалось извлечь текст статьи: сайт может блокировать автоматическое чтение или отдавать только краткий фрагмент.");
-  return { title: clean(title).slice(0, 300), description: clean(description).slice(0, 700), text, source_url: target.toString() };
+  return { title: clean(title).slice(0, 300), description: clean(description).slice(0, 700), text, source_url: current.toString() };
 }
 
 async function handleApi(request, env) {
@@ -300,7 +309,7 @@ async function handleApi(request, env) {
   const path = url.pathname;
   if (path === "/api/health" && request.method === "GET") {
     const state = await env.DB.prepare("SELECT last_scan_at,last_status,last_message FROM monitor_state WHERE id=1").first();
-    return json({ status: "ok", service: "IIM", version: "0.3.0-maritime", last_scan_at: state?.last_scan_at || null, scan_status: state?.last_status || "not_started" });
+    return json({ status: "ok", service: "IIM", version: "0.3.1-article-summary", last_scan_at: state?.last_scan_at || null, scan_status: state?.last_status || "not_started" });
   }
   const denied = requireAuth(request, env);
   if (denied) return denied;
