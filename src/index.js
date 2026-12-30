@@ -165,7 +165,7 @@ async function doSearch(env) {
 const MARITIME_TYPES = [
   ["collision", /collision|allision|столкнов|наезд на судно/i],
   ["grounding", /grounding|grounded|ran aground|посадк[аи] на мель|сел[оа]? на мель/i],
-  ["fire", /\\bfire\\b|engine.?room fire|пожар|возгорание/i],
+  ["fire", /\bfire\b|engine.?room fire|пожар|возгорание/i],
   ["explosion", /explosion|взрыв/i],
   ["sinking", /sank|sinking|capsiz|founder|затонул|опрокинул/i],
   ["flooding", /flooding|water ingress|затоплен|поступление воды/i],
@@ -187,18 +187,18 @@ function classifyMaritime(text) {
   return { category, types };
 }
 function extractEventDate(text) {
-  const iso = text.match(/\\b(20\\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\\d|3[01])\\b/);
+  const iso = text.match(/\b(20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])\b/);
   if (iso) return iso[0];
-  const dmy = text.match(/\\b(0?[1-9]|[12]\\d|3[01])[.\\/-](0?[1-9]|1[0-2])[.\\/-](20\\d{2})\\b/);
+  const dmy = text.match(/\b(0?[1-9]|[12]\d|3[01])[.\\/-](0?[1-9]|1[0-2])[.\\/-](20\d{2})\b/);
   return dmy ? dmy[0] : null;
 }
 function extractVessel(text) {
-  const patterns = [/\\b(MV|M\\/V|MT|M\\/T|MS|M\\/S|FV)\\s+([A-Z0-9][A-Z0-9 .'-]{2,45})/i, /\\b(the vessel|ship)\\s+([A-Z0-9][A-Z0-9 .'-]{2,35})/i];
+  const patterns = [/\b(MV|M\\/V|MT|M\\/T|MS|M\\/S|FV)\s+([A-Z0-9][A-Z0-9 .'-]{2,45})/i, /\b(the vessel|ship)\s+([A-Z0-9][A-Z0-9 .'-]{2,35})/i];
   for (const re of patterns) { const m = text.match(re); if (m) return clean(m[0]).slice(0, 65); }
   return null;
 }
 function extractLocation(text) {
-  const m = text.match(/\\b(?:off|near|at|in|outside|approaching|у берегов|в районе|около|в порту)\\s+([A-ZА-ЯЁ][\\p{L}\\p{M}' -]{2,45})/u);
+  const m = text.match(/\b(?:off|near|at|in|outside|approaching|у берегов|в районе|около|в порту)\s+([A-ZА-ЯЁ][\p{L}\p{M}' -]{2,45})/u);
   return m ? clean(m[1]).split(/[,.!?;:]/)[0].slice(0, 55) : null;
 }
 
@@ -208,7 +208,7 @@ function analyzeItem(item) {
   const full = title + ". " + text;
   const maritime = classifyMaritime(full);
   const queryWords = terms(item.topic_query || "");
-  const sentences = text.split(/(?<=[.!?])\\s+/u).map(clean).filter(x => x.length > 25);
+  const sentences = text.split(/(?<=[.!?])\s+/u).map(clean).filter(x => x.length > 25);
   const ranked = sentences.map((sentence, index) => {
     const lower = sentence.toLowerCase();
     const hits = queryWords.filter(w => lower.includes(w)).length;
@@ -218,7 +218,7 @@ function analyzeItem(item) {
   const chosen = ranked.filter(x => x.marineSignal).slice(0, 3).sort((a, b) => a.index - b.index);
   let brief = chosen.map(x => x.sentence).join(" ");
   if (!brief) brief = text.slice(0, 560) || "Недостаточно текста из поисковой выдачи для содержательной справки. Откройте первоисточник.";
-  if (brief.length > 560) brief = brief.slice(0, 557).replace(/\\s+\\S*$/, "") + "…";
+  if (brief.length > 560) brief = brief.slice(0, 557).replace(/\s+\\S*$/, "") + "…";
   const relevance = Number(item.relevance || 0);
   const incidentConfirmedByRules = maritime.category === "accident" || maritime.category === "security" || maritime.category === "mixed";
   const recommendation = incidentConfirmedByRules || relevance >= 0.62 ? "Изучить" : (relevance >= 0.28 || maritime.category === "investigation" ? "Проверить" : "Наблюдать");
