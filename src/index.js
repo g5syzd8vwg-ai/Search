@@ -215,7 +215,10 @@ function analyzeItem(item) {
   const chosen = ranked.filter(x => x.marineSignal).slice(0, 3).sort((a, b) => a.index - b.index);
   let brief = chosen.map(x => x.sentence).join(" ");
   if (!brief) brief = text.slice(0, 560) || "Недостаточно текста из поисковой выдачи для содержательной справки. Откройте первоисточник.";
-  if (brief.length > 560) brief = brief.slice(0, 557).replace(/\s+\S*$/, "") + "…";
+  if (brief.length > 560) brief = brief.slice(0, 557).replace(/\\s+\\S*$/, "") + "…";
+  const articleSentences = text.split(/(?<=[.!?])\\s+/u).map(clean).filter(x => x.length > 35);
+  const articleSummary = articleSentences.slice(0, 7).join(" ").slice(0, 1500);
+  const numericFacts = articleSentences.filter(x => /\\d|\\b(one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|million)\\b/i.test(x)).slice(0, 6).map(x => x.slice(0, 260));
   const relevance = Number(item.relevance || 0);
   const incidentConfirmedByRules = maritime.category === "accident" || maritime.category === "security" || maritime.category === "mixed";
   const recommendation = incidentConfirmedByRules || relevance >= 0.62 ? "Изучить" : (relevance >= 0.28 || maritime.category === "investigation" ? "Проверить" : "Наблюдать");
@@ -223,7 +226,7 @@ function analyzeItem(item) {
   if (maritime.types.length) reasons.push("признаки: " + maritime.types.join(", "));
   reasons.push("оценка выполнена по заголовку и фрагменту выдачи");
   return {
-    brief, recommendation, decision: recommendation === "Изучить" ? "review" : recommendation === "Проверить" ? "check" : "monitor",
+    brief, article_summary: articleSummary, numeric_facts: numericFacts,\n    recommendation, decision: recommendation === "Изучить" ? "review" : recommendation === "Проверить" ? "check" : "monitor",
     reason: reasons.join("; ") + ".", relevance: Math.round(relevance * 100), topic_priority: item.severity || "Low",
     maritime: { category: maritime.category, incident_types: maritime.types, event_date: extractEventDate(full), vessel: extractVessel(full), location: extractLocation(full) },
     confidence: chosen.length && maritime.category !== "other" ? "medium" : "low",
