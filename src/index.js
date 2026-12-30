@@ -298,8 +298,20 @@ async function extractArticle(url) {
     .on("body", { text(t) { if (bodyText.length < 50000) bodyText += t.text + " "; } });
   await metadata.transform(response).text();
   const normalize = value => clean(value.replace(/[\u00a0\u200b]/g, " ").replace(/\s+([,.!?;:])/g, "$1"));
-  articleText = normalize(articleText);
-  bodyText = normalize(bodyText);
+  const sanitizeArticleText = value => value
+    .replace(/(?:window\.)?dfpSlots\b[\s\S]{0,1800}?(?=\s{2,}|$)/gi, " ")
+    .replace(/\b(?:vplayer|site_id|location\.href|primis player|NoVideo|ibmedia_device)\b[^.!?]{0,1200}/gi, " ")
+    .replace(/(?:\b(?:var|let|const)\s+[\w$]+\s*=|\bfunction\s*\(|=>\s*\{|\}\s*;)[^.!?]{0,900}/g, " ")
+    .split(/(?<=[.!?])\s+|(?<=;)\s+/u)
+    .filter(part => {
+      const p = part.trim();
+      if (p.length < 20) return false;
+      if (/\b(?:dfpSlots|vplayer|site_id|location\.href|document\.|window\.|navigator\.|primis|NoVideo)\b/i.test(p)) return false;
+      const symbols = (p.match(/[{}=<>;\\[\\]$]/g) || []).length;
+      return symbols / Math.max(1, p.length) < 0.045;
+    }).join(" ").replace(/\s+/g, " ").trim();
+  articleText = sanitizeArticleText(normalize(articleText));
+  bodyText = sanitizeArticleText(normalize(bodyText));
   const text = (articleText.length >= 350 ? articleText : bodyText).slice(0, 18000);
   if (text.length < 180) throw new Error("Не удалось извлечь текст статьи: сайт может блокировать автоматическое чтение или отдавать только краткий фрагмент.");
   return { title: clean(title).slice(0, 300), description: clean(description).slice(0, 700), text, source_url: current.toString() };
