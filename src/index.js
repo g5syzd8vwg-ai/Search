@@ -133,9 +133,6 @@ async function doSearch(env) {
       const title = clean(result.title) || "Untitled publication";
       const eventText = title + " " + clean(result.content);
       const maritime = classifyMaritime(eventText);
-      const maritimeRelated = maritime.category !== "other" ||
-        /maritime|merchant vessel|cargo ship|commercial vessel|судн|морск|танкер|контейнеровоз/i.test(eventText);
-      if (!maritimeRelated) continue;
       const digest = await hashText(url);
       const eventDate = extractEventDate(eventText) || String(result.published_date || "").slice(0, 10);
       const eventWords = terms(eventText).filter(w => !terms(topic.query).includes(w)).slice(0, 24).sort();
@@ -143,10 +140,10 @@ async function doSearch(env) {
       const summary = clean(result.content).slice(0, 4000) || "Провайдер не вернул текстовый фрагмент.";
       const inserted = await env.DB.prepare(
         "INSERT OR IGNORE INTO items (topic_id,title,url,source,summary,language,relevance,severity,url_hash,event_key,incident_type) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
-      ).bind(topic.id, title, url, match.host, summary, "", match.score, maritime.category === "security" ? "High" : topic.priority, digest, eventKey, maritime.category).run();
+      ).bind(topic.id, title, url, match.host, summary, "", match.score, match.severity, digest, eventKey, maritime.category).run();
       if (inserted.meta?.changes) {
         added++;
-        notifications.push({ title, topic: topic.name, severity: topic.priority, url, category: maritime.category });
+        notifications.push({ title, topic: topic.name, severity: match.severity, url, category: maritime.category });
       }
     }
   }
@@ -218,7 +215,7 @@ function analyzeItem(item) {
   const chosen = ranked.filter(x => x.marineSignal).slice(0, 3).sort((a, b) => a.index - b.index);
   let brief = chosen.map(x => x.sentence).join(" ");
   if (!brief) brief = text.slice(0, 560) || "Недостаточно текста из поисковой выдачи для содержательной справки. Откройте первоисточник.";
-  if (brief.length > 560) brief = brief.slice(0, 557).replace(/\s+\\S*$/, "") + "…";
+  if (brief.length > 560) brief = brief.slice(0, 557).replace(/\s+\S*$/, "") + "…";
   const relevance = Number(item.relevance || 0);
   const incidentConfirmedByRules = maritime.category === "accident" || maritime.category === "security" || maritime.category === "mixed";
   const recommendation = incidentConfirmedByRules || relevance >= 0.62 ? "Изучить" : (relevance >= 0.28 || maritime.category === "investigation" ? "Проверить" : "Наблюдать");
