@@ -220,10 +220,16 @@ function analyzeItem(item) {
   const articleSummary = articleSentences.slice(0, 7).join(" ").slice(0, 1500);
   const numericFacts = articleSentences.filter(x => /\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|million)\b/i.test(x)).slice(0, 6).map(x => x.slice(0, 260));
   const relevance = Number(item.relevance || 0);
-  const incidentConfirmedByRules = maritime.category === "accident" || maritime.category === "security" || maritime.category === "mixed";
-  const recommendation = incidentConfirmedByRules || relevance >= 0.62 ? "Изучить" : (relevance >= 0.28 || maritime.category === "investigation" ? "Проверить" : "Наблюдать");
+  // A keyword-only class must not override a low topic relevance score.
+  const incidentSignal = maritime.category === "accident" || maritime.category === "security" || maritime.category === "mixed";
+  const recommendation = relevance >= 0.62 && incidentSignal
+    ? "Изучить"
+    : relevance >= 0.25 || incidentSignal || maritime.category === "investigation"
+      ? "Проверить"
+      : "Наблюдать";
   const reasons = ["Совпадение с профилем " + Math.round(relevance * 100) + "%", "класс: " + maritime.category];
-  if (maritime.types.length) reasons.push("признаки: " + maritime.types.join(", "));
+  const typeNames = { collision:"столкновение", grounding:"посадка на мель", fire:"пожар", explosion:"взрыв", sinking:"затопление / гибель судна", flooding:"затопление", machinery_failure:"отказ механизмов", cargo_loss:"потеря груза", pollution:"загрязнение", person_overboard:"человек за бортом", injury_fatality:"пострадавшие / погибшие", security_attack:"атака / угроза безопасности", investigation:"расследование" };
+  if (maritime.types.length) reasons.push("признаки: " + maritime.types.map(t => typeNames[t] || t).join(", "));
   reasons.push("оценка выполнена по заголовку и фрагменту выдачи");
   return {
     brief, article_summary: articleSummary, numeric_facts: numericFacts,\n    recommendation, decision: recommendation === "Изучить" ? "review" : recommendation === "Проверить" ? "check" : "monitor",
